@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.8.0] - 2026-11-30
+### Added
+- Aggiunto controllo novità libreria ad app aperta (senza Service Worker) per rilevare nuovi album (`getAlbumList2?type=newest`) e nuovi artisti rispetto alla baseline salvata in `localStorage`.
+- Aggiunto banner di notifica in-app con apertura diretta delle novità e supporto opzionale alla `Notification` API del browser quando attiva.
+- Aggiunto nelle Impostazioni il box **Notifiche Libreria** con interruttore Attive/Disattive, orario ultimo controllo e pulsante **Controlla ora**.
+
 ## [v3.7.3] - 2026-11-26
 ### Added
 - Aggiunto nelle Impostazioni il box **Condividi App** con QR code per `https://erick.ns0.it/pwa`, pulsante **Copia link** e condivisione tramite Web Share API (**Condividi**).

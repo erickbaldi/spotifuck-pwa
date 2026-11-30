@@ -135,7 +135,7 @@
                 </div>
                 <div class="flex items-center justify-between pt-1 text-[10px] text-gray-400">
                     <span>Server: <a href="https://erick.ns0.it" target="_blank" class="text-amber-400 underline hover:text-amber-300">erick.ns0.it</a></span>
-                    <span>Versione App: <strong id="app-version-val" class="text-white font-mono">v3.7.3</strong></span>
+                    <span>Versione App: <strong id="app-version-val" class="text-white font-mono">v3.8.0</strong></span>
                 </div>
                 <div class="pt-1 text-center border-t border-gray-800/60">
                     <p class="text-[9px] text-gray-500 font-mono">powered with &#9829; by <a href="https://erickbaldi.github.io" target="_blank" class="text-red-400 underline hover:text-red-300">Erick</a></p>
@@ -282,9 +282,52 @@
                 </div>
             </div>
 
+        
+            <!-- Box Notifiche Libreria (ad app aperta, senza Service Worker) -->
+            <div class="bg-[#121216] border border-gray-800 rounded-2xl p-4 space-y-3 shadow-xl">
+                <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+                        <i class="fa-solid fa-bell"></i> Notifiche Libreria
+                    </h3>
+                    <label class="inline-flex items-center cursor-pointer gap-2">
+                        <input type="checkbox" id="setting-notify-enabled" onchange="toggleLibraryNotifications(this.checked)" class="sr-only peer">
+                        <div class="w-9 h-5 bg-gray-700 rounded-full peer peer-checked:bg-amber-500 transition relative after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+                        <span id="notify-toggle-label" class="text-xs font-semibold text-gray-300">Attive</span>
+                    </label>
+                </div>
+                <p class="text-xs text-gray-400 leading-relaxed">
+                    Controlla nuovi album e artisti quando l'app e aperta e mostra un avviso in-app (senza Service Worker).
+                </p>
+                <div class="flex items-center justify-between gap-2 pt-1">
+                    <span id="notify-last-check" class="text-[11px] font-mono text-gray-500">Ultimo controllo: mai</span>
+                    <button type="button" onclick="checkLibraryUpdates(true)" class="bg-gray-800 hover:bg-gray-700 text-amber-300 text-xs font-semibold py-1.5 px-3 rounded-xl transition flex items-center gap-1.5 cursor-pointer">
+                        <i class="fa-solid fa-magnifying-glass"></i> Controlla ora
+                    </button>
+                </div>
+            </div>
+
         </section>
 
     </main>
+
+    <!-- Banner Notifiche Novita Libreria (ad app aperta) -->
+    <div id="library-updates-banner" class="fixed top-16 left-3 right-3 max-w-xl mx-auto bg-[#16161d]/95 backdrop-blur border border-amber-400/50 rounded-2xl p-3 shadow-2xl hidden z-50 transition-all">
+        <div class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-2.5 cursor-pointer flex-1" onclick="handleLibraryUpdateBannerClick()">
+                <div class="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0 mt-0.5">
+                    <i class="fa-solid fa-bell text-amber-400 text-sm"></i>
+                </div>
+                <div class="min-w-0">
+                    <p id="library-updates-title" class="text-xs font-bold text-amber-300">Nuove aggiunte alla libreria</p>
+                    <p id="library-updates-desc" class="text-[11px] text-gray-300 leading-snug mt-0.5"></p>
+                </div>
+            </div>
+            <button type="button" onclick="dismissLibraryUpdateBanner()" class="text-gray-400 hover:text-white p-1 text-xs cursor-pointer" aria-label="Chiudi notifica">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+    </div>
+
 
     <!-- MINI PLAYER -->
     <div id="mini-player" class="absolute bottom-16 left-2 right-2 bg-[#121216]/95 backdrop-blur border-2 border-red-500/60 rounded-2xl p-2.5 flex items-center justify-between shadow-2xl hidden z-40">
@@ -700,9 +743,217 @@
             }
         });
 
+        
+        const NOTIFY_ENABLED_KEY = 'pwa_notify_inapp_enabled';
+        const SEEN_ALBUMS_KEY = 'pwa_seen_newest_album_ids';
+        const SEEN_ARTISTS_KEY = 'pwa_seen_artist_keys';
+        const LAST_CHECK_KEY = 'pwa_last_library_check';
+        let libraryUpdatePollTimer = null;
+        let pendingUpdateAction = null;
+
+        function isLibraryNotificationsEnabled() {
+            const raw = localStorage.getItem(NOTIFY_ENABLED_KEY);
+            return raw === null ? true : raw === 'true';
+        }
+
+        function syncNotificationsUi() {
+            const enabled = isLibraryNotificationsEnabled();
+            const chk = document.getElementById('setting-notify-enabled');
+            const lbl = document.getElementById('notify-toggle-label');
+            const lastEl = document.getElementById('notify-last-check');
+            if (chk) chk.checked = enabled;
+            if (lbl) lbl.textContent = enabled ? 'Attive' : 'Disattive';
+            if (lastEl) {
+                const ts = localStorage.getItem(LAST_CHECK_KEY);
+                lastEl.textContent = ts ? `Ultimo controllo: ${ts}` : 'Ultimo controllo: mai';
+            }
+        }
+
+        async function toggleLibraryNotifications(checked) {
+            localStorage.setItem(NOTIFY_ENABLED_KEY, checked ? 'true' : 'false');
+            syncNotificationsUi();
+            if (checked) {
+                if ('Notification' in window && Notification.permission === 'default') {
+                    try { await Notification.requestPermission(); } catch (e) {}
+                }
+                startLibraryUpdatePolling();
+                checkLibraryUpdates(true);
+            } else {
+                stopLibraryUpdatePolling();
+                dismissLibraryUpdateBanner();
+            }
+        }
+
+        function dismissLibraryUpdateBanner() {
+            const banner = document.getElementById('library-updates-banner');
+            if (banner) banner.classList.add('hidden');
+            pendingUpdateAction = null;
+        }
+
+        function handleLibraryUpdateBannerClick() {
+            const act = pendingUpdateAction;
+            dismissLibraryUpdateBanner();
+            if (typeof act === 'function') {
+                act();
+            } else if (typeof loadMusicFolders === 'function') {
+                loadMusicFolders();
+            }
+        }
+
+        function showInAppLibraryUpdate(title, desc, onOpenAction = null) {
+            const banner = document.getElementById('library-updates-banner');
+            const titleEl = document.getElementById('library-updates-title');
+            const descEl = document.getElementById('library-updates-desc');
+            if (!banner || !titleEl || !descEl) return;
+            titleEl.textContent = title;
+            descEl.textContent = desc;
+            pendingUpdateAction = onOpenAction;
+            banner.classList.remove('hidden');
+
+            if (isLibraryNotificationsEnabled() && 'Notification' in window && Notification.permission === 'granted') {
+                try {
+                    new Notification(title, { body: desc, icon: '/pwa/spotifuck_logo_mini.png' });
+                } catch (e) {}
+            }
+        }
+
+        function extractCurrentArtistKeys() {
+            const keys = new Set();
+            const source = Array.isArray(cachedArtistsItems) && cachedArtistsItems.length > 0
+                ? cachedArtistsItems
+                : (Array.isArray(currentFolderItems) ? currentFolderItems : []);
+            source.forEach(item => {
+                const name = (item.name || item.title || '').trim();
+                if (name) keys.add(`${item.id || ''}::${name.toLowerCase()}`);
+            });
+            return keys;
+        }
+
+        async function checkLibraryUpdates(manualTrigger = false) {
+            if (!isLibraryNotificationsEnabled() && !manualTrigger) return;
+            if (!serverConfig || !serverConfig.user || !serverConfig.pass) return;
+            if (typeof getSubsonicAuthParams !== 'function') return;
+
+            const nowStr = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+            localStorage.setItem(LAST_CHECK_KEY, nowStr);
+            syncNotificationsUi();
+
+            try {
+                const auth = getSubsonicAuthParams();
+                const res = await fetch(`${serverConfig.url}/rest/getAlbumList2?${auth}&type=newest&size=25`, {
+                    credentials: 'omit',
+                    cache: 'no-store'
+                });
+                const data = await res.json();
+                const albums = data['subsonic-response']?.albumList2?.album || [];
+
+                const currentAlbumMap = new Map();
+                albums.forEach(a => {
+                    if (a && a.id) {
+                        currentAlbumMap.set(String(a.id), {
+                            id: String(a.id),
+                            title: a.title || a.name || 'Nuovo album',
+                            artist: a.artist || ''
+                        });
+                    }
+                });
+
+                const seenAlbumsRaw = localStorage.getItem(SEEN_ALBUMS_KEY);
+                const artistKeys = extractCurrentArtistKeys();
+                const seenArtistsRaw = localStorage.getItem(SEEN_ARTISTS_KEY);
+
+                // Primo controllo: salva baseline senza notificare tutto il catalogo esistente
+                if (!seenAlbumsRaw) {
+                    localStorage.setItem(SEEN_ALBUMS_KEY, JSON.stringify([...currentAlbumMap.keys()]));
+                    if (artistKeys.size > 0) {
+                        localStorage.setItem(SEEN_ARTISTS_KEY, JSON.stringify([...artistKeys]));
+                    }
+                    if (manualTrigger) {
+                        showInAppLibraryUpdate("Baseline libreria salvata", "Da ora ti avvisero quando arrivano nuovi album o artisti.");
+                    }
+                    return;
+                }
+
+                const seenAlbumIds = new Set(JSON.parse(seenAlbumsRaw));
+                const newAlbums = [];
+                currentAlbumMap.forEach((info, id) => {
+                    if (!seenAlbumIds.has(id)) newAlbums.push(info);
+                });
+
+                let newArtistsCount = 0;
+                if (artistKeys.size > 0) {
+                    if (!seenArtistsRaw) {
+                        localStorage.setItem(SEEN_ARTISTS_KEY, JSON.stringify([...artistKeys]));
+                    } else {
+                        const seenArtistSet = new Set(JSON.parse(seenArtistsRaw));
+                        artistKeys.forEach(k => {
+                            if (!seenArtistSet.has(k)) newArtistsCount += 1;
+                        });
+                        localStorage.setItem(SEEN_ARTISTS_KEY, JSON.stringify([...artistKeys]));
+                    }
+                }
+
+                // Aggiorna elenco album visti (mantenendo gli ultimi 100)
+                const mergedAlbumIds = [...new Set([...currentAlbumMap.keys(), ...seenAlbumIds])].slice(0, 100);
+                localStorage.setItem(SEEN_ALBUMS_KEY, JSON.stringify(mergedAlbumIds));
+
+                if (newAlbums.length > 0 || newArtistsCount > 0) {
+                    const parts = [];
+                    if (newAlbums.length > 0) {
+                        const sample = newAlbums.slice(0, 2).map(a => a.artist ? `${a.title} (${a.artist})` : a.title).join(', ');
+                        parts.push(`${newAlbums.length} nuov${newAlbums.length === 1 ? 'o album' : 'i album'}: ${sample}`);
+                    }
+                    if (newArtistsCount > 0) {
+                        parts.push(`${newArtistsCount} nuov${newArtistsCount === 1 ? 'o artista' : 'i artisti'}`);
+                    }
+                    showInAppLibraryUpdate(
+                        "Nuovi contenuti nella libreria",
+                        parts.join(' • '),
+                        () => {
+                            if (newAlbums.length === 1 && typeof executeLoadDirectory === 'function') {
+                                executeLoadDirectory(newAlbums[0].id, newAlbums[0].title, true);
+                            } else if (typeof loadMusicFolders === 'function') {
+                                loadMusicFolders();
+                            }
+                        }
+                    );
+                } else if (manualTrigger) {
+                    showInAppLibraryUpdate("Libreria aggiornata", "Nessun nuovo album o artista rilevato al momento.");
+                }
+            } catch (err) {
+                if (manualTrigger) {
+                    showInAppLibraryUpdate("Controllo non riuscito", "Impossibile verificare ora le novità dal server.");
+                }
+            }
+        }
+
+        function startLibraryUpdatePolling() {
+            stopLibraryUpdatePolling();
+            if (!isLibraryNotificationsEnabled()) return;
+            libraryUpdatePollTimer = setInterval(() => {
+                if (document.visibilityState === 'visible') {
+                    checkLibraryUpdates(false);
+                }
+            }, 5 * 60 * 1000);
+        }
+
+        function stopLibraryUpdatePolling() {
+            if (libraryUpdatePollTimer) {
+                clearInterval(libraryUpdatePollTimer);
+                libraryUpdatePollTimer = null;
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            syncNotificationsUi();
+            startLibraryUpdatePolling();
+            setTimeout(() => checkLibraryUpdates(false), 4000);
+        });
+
         function openSettings() {
             document.getElementById('view-home').classList.add('hidden');
             document.getElementById('view-settings').classList.remove('hidden');
+            syncNotificationsUi();
             renderPwaShareQr();
             pushAppHistoryStep('settings');
         }
@@ -1088,6 +1339,7 @@
                     const folders = data['subsonic-response'].musicFolders?.musicFolder || [];
                     document.getElementById('welcome-banner').style.display = 'none';
                     await loadFolderIndexes(null, "ARTISTI", folders);
+                    checkLibraryUpdates(false);
                 } else {
                     document.getElementById('connection-status').innerText = "Errore autenticazione.";
                     hideSplashQuickly();
