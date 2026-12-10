@@ -1,5 +1,10 @@
 # Changelog
 
+## [v3.8.1] - 2026-12-10
+### Changed
+- Aumentato il timeout delle richieste verso il server a 30 secondi (`30000` ms) per ridurre i timeout su librerie ampie o connessioni lente.
+- Ottimizzato il caricamento iniziale della libreria riducendo il ritardo di chiusura dello splash screen e evitando controlli novità sovrapposti durante il caricamento/ricarica.
+
 ## [v3.8.0] - 2026-11-30
 ### Added
 - Aggiunto controllo novità libreria ad app aperta (senza Service Worker) per rilevare nuovi album (`getAlbumList2?type=newest`) e nuovi artisti rispetto alla baseline salvata in `localStorage`.

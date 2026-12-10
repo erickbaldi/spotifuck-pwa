@@ -135,7 +135,7 @@
                 </div>
                 <div class="flex items-center justify-between pt-1 text-[10px] text-gray-400">
                     <span>Server: <a href="https://erick.ns0.it" target="_blank" class="text-amber-400 underline hover:text-amber-300">erick.ns0.it</a></span>
-                    <span>Versione App: <strong id="app-version-val" class="text-white font-mono">v3.8.0</strong></span>
+                    <span>Versione App: <strong id="app-version-val" class="text-white font-mono">v3.8.1</strong></span>
                 </div>
                 <div class="pt-1 text-center border-t border-gray-800/60">
                     <p class="text-[9px] text-gray-500 font-mono">powered with &#9829; by <a href="https://erickbaldi.github.io" target="_blank" class="text-red-400 underline hover:text-red-300">Erick</a></p>
@@ -439,7 +439,7 @@
     <!-- JAVASCRIPT LOGIC -->
     <script>
         // --- VERSIONE APPLICAZIONE (AGGIORNATA A V3.7.2) ---
-        const APP_VERSION = "v3.8.0";
+        const APP_VERSION = "v3.8.1";
 
         // Credenziali con namespace isolato (pwa_sub_*) per evitare conflitti con la web app principale sullo stesso dominio
         let serverConfig = {
@@ -840,10 +840,18 @@
 
             try {
                 const auth = getSubsonicAuthParams();
-                const res = await fetch(`${serverConfig.url}/rest/getAlbumList2?${auth}&type=newest&size=25`, {
-                    credentials: 'omit',
-                    cache: 'no-store'
-                });
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 30000);
+                let res;
+                try {
+                    res = await fetch(`${serverConfig.url}/rest/getAlbumList2?${auth}&type=newest&size=25`, {
+                        signal: controller.signal,
+                        credentials: 'omit',
+                        cache: 'no-store'
+                    });
+                } finally {
+                    clearTimeout(timeoutId);
+                }
                 const data = await res.json();
                 const albums = data['subsonic-response']?.albumList2?.album || [];
 
@@ -947,7 +955,7 @@
         document.addEventListener('DOMContentLoaded', () => {
             syncNotificationsUi();
             startLibraryUpdatePolling();
-            setTimeout(() => checkLibraryUpdates(false), 4000);
+            setTimeout(() => checkLibraryUpdates(false), 9000);
         });
 
         function openSettings() {
@@ -1069,7 +1077,7 @@
             try {
                 const auth = getSubsonicAuthParams();
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 60000);
+                const timeoutId = setTimeout(() => controller.abort(), 30000);
                 
                 const endpoint = `${serverConfig.url}/rest/getLyrics?${auth}&artist=${encodeURIComponent(track.artist)}&title=${encodeURIComponent(track.title)}`;
                 const response = await fetch(endpoint, { signal: controller.signal, credentials: 'omit' });
@@ -1327,7 +1335,7 @@
             try {
                 const auth = getSubsonicAuthParams();
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 60000); 
+                const timeoutId = setTimeout(() => controller.abort(), 30000); 
 
                 const endpoint = `${serverConfig.url}/rest/getMusicFolders?${auth}`;
                 const response = await fetch(endpoint, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
@@ -1339,7 +1347,6 @@
                     const folders = data['subsonic-response'].musicFolders?.musicFolder || [];
                     document.getElementById('welcome-banner').style.display = 'none';
                     await loadFolderIndexes(null, "ARTISTI", folders);
-                    checkLibraryUpdates(false);
                 } else {
                     document.getElementById('connection-status').innerText = "Errore autenticazione.";
                     hideSplashQuickly();
@@ -1389,7 +1396,7 @@
                 for (let fId of targetFolderIds) {
                     const musicFolderParam = fId ? `&musicFolderId=${fId}` : '';
                     const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 60000); 
+                    const timeoutId = setTimeout(() => controller.abort(), 30000); 
 
                     const endpoint = `${serverConfig.url}/rest/getIndexes?${auth}${musicFolderParam}`;
                     const response = await fetch(endpoint, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
@@ -1417,7 +1424,7 @@
                 if (allItems.length === 0 && musicFolders.length > 0) {
                     for (let f of musicFolders) {
                         const controller = new AbortController();
-                        const timeoutId = setTimeout(() => controller.abort(), 60000); 
+                        const timeoutId = setTimeout(() => controller.abort(), 30000); 
                         const rootResp = await fetch(`${serverConfig.url}/rest/getMusicDirectory?${auth}&id=${f.id}`, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
                         clearTimeout(timeoutId);
                         
@@ -1453,7 +1460,7 @@
             try {
                 const auth = getSubsonicAuthParams();
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 60000); 
+                const timeoutId = setTimeout(() => controller.abort(), 30000); 
 
                 const endpoint = `${serverConfig.url}/rest/getMusicDirectory?${auth}&id=${dirId}`;
                 const response = await fetch(endpoint, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
@@ -1551,7 +1558,7 @@
             try {
                 const auth = getSubsonicAuthParams();
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 60000); 
+                const timeoutId = setTimeout(() => controller.abort(), 30000); 
 
                 const endpoint = `${serverConfig.url}/rest/getStarred2?${auth}`;
                 const response = await fetch(endpoint, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
