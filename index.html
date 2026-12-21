@@ -135,7 +135,7 @@
                 </div>
                 <div class="flex items-center justify-between pt-1 text-[10px] text-gray-400">
                     <span>Server: <a href="https://erick.ns0.it" target="_blank" class="text-amber-400 underline hover:text-amber-300">erick.ns0.it</a></span>
-                    <span>Versione App: <strong id="app-version-val" class="text-white font-mono">v3.8.1</strong></span>
+                    <span>Versione App: <strong id="app-version-val" class="text-white font-mono">v3.8.2</strong></span>
                 </div>
                 <div class="pt-1 text-center border-t border-gray-800/60">
                     <p class="text-[9px] text-gray-500 font-mono">powered with &#9829; by <a href="https://erickbaldi.github.io" target="_blank" class="text-red-400 underline hover:text-red-300">Erick</a></p>
@@ -439,7 +439,7 @@
     <!-- JAVASCRIPT LOGIC -->
     <script>
         // --- VERSIONE APPLICAZIONE (AGGIORNATA A V3.7.2) ---
-        const APP_VERSION = "v3.8.1";
+        const APP_VERSION = "v3.8.2";
 
         // Credenziali con namespace isolato (pwa_sub_*) per evitare conflitti con la web app principale sullo stesso dominio
         let serverConfig = {
@@ -463,6 +463,8 @@
 
         let scrobbleSent = false;
         let scrobbleTimer = null;
+        let activePlaybackToken = 0;
+        let lastSubmittedToken = null;
         let deferredPrompt = null;
         let currentBlobUrl = null;
 
@@ -1117,15 +1119,24 @@
             }
         }
 
-        // --- INVIO SCROBBLE OTTIMIZZATO E COMPATIBILE CON EDGE (V3.7.2) ---
-        async function sendScrobble(trackId, submission = false) {
+        // --- INVIO SCROBBLE OTTIMIZZATO E DEDUPLICATO (V3.8.2) ---
+        async function sendScrobble(trackId, submission = false, playbackToken = null) {
             if (!serverConfig.user || !serverConfig.pass || !trackId) return;
+            if (submission && playbackToken !== null) {
+                if (scrobbleSent || lastSubmittedToken === playbackToken) return;
+                scrobbleSent = true;
+                lastSubmittedToken = playbackToken;
+            }
             try {
                 const auth = getSubsonicAuthParams();
                 const endpoint = `${serverConfig.url}/rest/scrobble?${auth}&id=${trackId}&submission=${submission}`;
                 // Aggiunto cache: 'no-store' per superare le policy anti-tracking di Edge
                 await fetch(endpoint, { credentials: 'omit', cache: 'no-store' });
             } catch (err) {
+                if (submission && playbackToken === lastSubmittedToken) {
+                    scrobbleSent = false;
+                    lastSubmittedToken = null;
+                }
                 console.error("Errore invio scrobble:", err);
             }
         }
@@ -1393,45 +1404,49 @@
                     targetFolderIds = [''];
                 }
 
-                for (let fId of targetFolderIds) {
+                await Promise.all(targetFolderIds.map(async (fId) => {
                     const musicFolderParam = fId ? `&musicFolderId=${fId}` : '';
                     const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 30000); 
+                    const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-                    const endpoint = `${serverConfig.url}/rest/getIndexes?${auth}${musicFolderParam}`;
-                    const response = await fetch(endpoint, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
-                    clearTimeout(timeoutId);
+                    try {
+                        const endpoint = `${serverConfig.url}/rest/getIndexes?${auth}${musicFolderParam}`;
+                        const response = await fetch(endpoint, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
+                        const data = await response.json();
 
-                    const data = await response.json();
+                        if (data['subsonic-response']?.status === 'ok') {
+                            const indexData = data['subsonic-response'].indexes;
+                            if (!indexData) return;
 
-                    if (data['subsonic-response']?.status === 'ok') {
-                        const indexData = data['subsonic-response'].indexes;
-                        if (!indexData) continue;
-
-                        if (indexData.child) {
-                            indexData.child.forEach(item => { item._itemType = 'artist'; allItems.push(item); });
+                            if (indexData.child) {
+                                indexData.child.forEach(item => { item._itemType = 'artist'; allItems.push(item); });
+                            }
+                            if (indexData.index) {
+                                indexData.index.forEach(group => {
+                                    if (group.artist) {
+                                        group.artist.forEach(art => { art._itemType = 'artist'; allItems.push(art); });
+                                    }
+                                });
+                            }
                         }
-                        if (indexData.index) {
-                            indexData.index.forEach(group => {
-                                if (group.artist) {
-                                    group.artist.forEach(art => { art._itemType = 'artist'; allItems.push(art); });
-                                }
-                            });
-                        }
+                    } finally {
+                        clearTimeout(timeoutId);
                     }
-                }
+                }));
 
                 if (allItems.length === 0 && musicFolders.length > 0) {
-                    for (let f of musicFolders) {
+                    await Promise.all(musicFolders.map(async (f) => {
                         const controller = new AbortController();
-                        const timeoutId = setTimeout(() => controller.abort(), 30000); 
-                        const rootResp = await fetch(`${serverConfig.url}/rest/getMusicDirectory?${auth}&id=${f.id}`, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
-                        clearTimeout(timeoutId);
-                        
-                        const rootData = await rootResp.json();
-                        const children = rootData['subsonic-response']?.directory?.child || [];
-                        children.forEach(c => { c._itemType = 'artist'; allItems.push(c); });
-                    }
+                        const timeoutId = setTimeout(() => controller.abort(), 30000);
+                        try {
+                            const rootResp = await fetch(`${serverConfig.url}/rest/getMusicDirectory?${auth}&id=${f.id}`, { signal: controller.signal, credentials: 'omit', cache: 'no-store' });
+                            const rootData = await rootResp.json();
+                            const children = rootData['subsonic-response']?.directory?.child || [];
+                            children.forEach(c => { c._itemType = 'artist'; allItems.push(c); });
+                        } finally {
+                            clearTimeout(timeoutId);
+                        }
+                    }));
                 }
 
                 allItems = Array.from(new Map(allItems.map(item => [item.id, item])).values());
@@ -1880,12 +1895,23 @@
 
             sendPlayerUpdate('playing', track.id, 0);
 
-            // --- GESTIONE SCROBBLE AFFIDABILE (V3.7.2) ---
-            if (scrobbleTimer) clearTimeout(scrobbleTimer);
-            sendScrobble(track.id, false); // Notifica "now playing" immediata
+            // --- GESTIONE SCROBBLE AFFIDABILE E ANTI-DUPLICATO (V3.8.2) ---
+            if (scrobbleTimer) {
+                clearTimeout(scrobbleTimer);
+                scrobbleTimer = null;
+            }
+            audioElement.onloadedmetadata = null;
+            scrobbleSent = false;
+            const playbackToken = ++activePlaybackToken;
+            sendScrobble(track.id, false, playbackToken); // Notifica "now playing" immediata
 
             const currentTrackId = track.id;
+            let timerArmed = false;
             const setupScrobbleTimer = () => {
+                if (timerArmed || playbackToken !== activePlaybackToken) return;
+                timerArmed = true;
+                audioElement.onloadedmetadata = null;
+
                 const duration = audioElement.duration;
                 let scrobbleDelay = 30000;
                 if (!isNaN(duration) && duration > 0) {
@@ -1894,8 +1920,8 @@
                 }
 
                 scrobbleTimer = setTimeout(() => {
-                    if (currentPlaylist[currentIndex]?.id === currentTrackId) {
-                        sendScrobble(currentTrackId, true); // Scrobble ufficiale registrato
+                    if (playbackToken === activePlaybackToken && currentPlaylist[currentIndex]?.id === currentTrackId) {
+                        sendScrobble(currentTrackId, true, playbackToken); // Scrobble ufficiale registrato
                     }
                 }, scrobbleDelay);
             };
